@@ -43,6 +43,11 @@
     "effect": "^3.22.6",
     "@nestjs/cli": {
       "minimatch": "^11.0.12"
+    },
+    "glob": "^14.0.9",
+    "test-exclude": {
+      ".": "^8.0.0",
+      "minimatch": "^11.0.12"
     }
   },
   "allowScripts": {
