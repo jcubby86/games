@@ -39,7 +39,6 @@
     "typescript-eslint": "^8.75.0"
   },
   "overrides": {
-    "ws": "^8.23.1",
     "effect": "^3.22.6",
     "@nestjs/cli": {
       "minimatch": "^11.0.12"
