@@ -19,6 +19,8 @@
     "generate:favicon": "node scripts/generate-favicon.ts"
   },
   "dependencies": {
+    "@fontsource/audiowide": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
     "@games/shared": "*",
     "@tanstack/react-query": "^5.108.6",
     "@tanstack/react-router": "^1.171.0",
