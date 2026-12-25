@@ -55,6 +55,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/*"
         update-types: ["version-update:semver-major"]
+      # Sass 2 removes global color functions like red() that Bootstrap 5's SCSS still calls
+      - dependency-name: "sass"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/app"
