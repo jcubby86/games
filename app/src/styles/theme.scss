@@ -12,6 +12,9 @@ $danger: #ff3860;
 
 $body-bg: #0b0e17;
 $body-color: #e6f1ff;
+// Defaults to black, which is unreadable on our dark background (e.g. hovered
+// list group items).
+$body-emphasis-color: #fff;
 
 $dark: #10151f;
 $light: #1a2232;
