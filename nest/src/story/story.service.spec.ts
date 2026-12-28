@@ -102,6 +102,29 @@ describe('StoryService', () => {
     });
   });
 
+  describe('stripPrefix', () => {
+    it('removes a typed copy of the hint prefix, case-insensitively', () => {
+      expect(service.stripPrefix('so they ran away', 'So they ')).toBe(
+        'ran away',
+      );
+      expect(service.stripPrefix('So They  ran away', 'So they ')).toBe(
+        'ran away',
+      );
+      expect(service.stripPrefix('were dancing', 'were ')).toBe('dancing');
+      expect(service.stripPrefix('He said, "hi', 'He said, "')).toBe('hi');
+      expect(service.stripPrefix('he said hi', 'He said, "')).toBe('hi');
+      expect(service.stripPrefix('She said: “hi', 'She said, "')).toBe('hi');
+      expect(service.stripPrefix('she said, hi', 'She said, "')).toBe('hi');
+    });
+
+    it('only strips whole words and never leaves an empty value', () => {
+      expect(service.stripPrefix('Andrew', 'and ')).toBe('Andrew');
+      expect(service.stripPrefix('wherever', 'were ')).toBe('wherever');
+      expect(service.stripPrefix('so they', 'So they ')).toBe('so they');
+      expect(service.stripPrefix('ran away', 'So they ')).toBe('ran away');
+    });
+  });
+
   describe('endsWithPunctuation', () => {
     it('detects trailing sentence punctuation', () => {
       expect(service.endsWithPunctuation('done.')).toBe(true);
@@ -147,12 +170,24 @@ describe('StoryService', () => {
       jest.spyOn(Math, 'random').mockReturnValue(0);
 
       const values = hints.map((_, i) => `value${i}`);
-      values[3] = 'He said this.';
+      values[3] = 'I did it!';
       const entries = [makeEntry({ id: 1, values })];
 
       service.createStories(entries);
 
-      expect(entries[0].story).toContain('He said, "He said this." ');
+      expect(entries[0].story).toContain('He said, "I did it!" ');
+    });
+
+    it('strips a typed copy of the hint prefix', () => {
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+
+      const values = hints.map((_, i) => `value${i}`);
+      values[5] = 'So they lived happily ever after.';
+      const entries = [makeEntry({ id: 1, values })];
+
+      service.createStories(entries);
+
+      expect(entries[0].story).toMatch(/So they lived happily ever after\.$/);
     });
   });
 
