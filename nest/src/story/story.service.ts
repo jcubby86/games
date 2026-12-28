@@ -1,4 +1,4 @@
-import { PlayerDto, StoryEntryDto } from '@games/shared';
+import { Hint, PlayerDto, StoryEntryDto } from '@games/shared';
 import {
   BadRequestException,
   Injectable,
@@ -161,29 +161,48 @@ export class StoryService {
     return s.replace(/^"+|"+$/g, '').trim();
   }
 
+  /**
+   * Removes a leading copy of the hint's prefix that the player typed
+   * themselves (e.g. "so they ran away" for the "So they " hint). Only the
+   * prefix's words have to match: punctuation and quotes between or after
+   * them are optional, so "he said hi" and 'He said, "hi' both become "hi".
+   */
+  stripPrefix(s: string, prefix: string) {
+    const words = prefix.match(/\w+/g);
+    if (!words) return s;
+    const pattern = `^${words.join('[\\s,]+')}\\b[\\s,:;"“”]*`;
+    const stripped = s.replace(new RegExp(pattern, 'i'), '');
+    return stripped.trim() || s;
+  }
+
   endsWithPunctuation(s: string) {
     return /[.!?]$/.test(s);
   }
 
+  /** Wraps one player's answer in its hint's prefix and suffix. */
+  formatPart({ prefix, suffix }: Hint, rawValue: string) {
+    const value = this.trimQuotes(this.stripPrefix(rawValue.trim(), prefix));
+    // Don't double up on punctuation, e.g. 'He said, "Wow!."'
+    const end = this.endsWithPunctuation(value)
+      ? suffix.replace('.', '')
+      : suffix;
+    return prefix + value + end;
+  }
+
+  /**
+   * Builds each story by taking the answer to each hint from a different
+   * player, rotating through the entries from a random starting offset.
+   */
   createStories(entries: StoryEntry[]) {
     const offset = Math.floor(Math.random() * entries.length);
-    for (let i = 0; i < entries.length; i++) {
-      let s = '';
-      for (let j = 0; j < hints.length; j++) {
-        const { prefix, suffix } = hints[j];
-
-        const entry = entries[(i + j + offset) % entries.length];
-        const value = this.trimQuotes(entry.values[j]);
-
-        if (suffix.includes('.') && this.endsWithPunctuation(value)) {
-          s += prefix + value + suffix.replace('.', '');
-        } else {
-          s += prefix + value + suffix;
-        }
-      }
-
-      entries[i].story = s;
-    }
+    entries.forEach((entry, i) => {
+      entry.story = hints
+        .map((hint, j) => {
+          const author = entries[(i + j + offset) % entries.length];
+          return this.formatPart(hint, author.values[j]);
+        })
+        .join('');
+    });
   }
 
   async canSubmit(player: Player, game: Game): Promise<boolean> {
