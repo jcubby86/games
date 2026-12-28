@@ -15,8 +15,9 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { gameCodeLength, nicknameMaxLength } from './game.constants';
 import { mapToGameDto, mapToPlayerDto } from './game.mappers';
 import { isPrismaUniqueError } from 'src/filters/prisma-exception.filter';
-import { Game, GamePhase, GameType, Player } from 'src/generated/prisma/client';
 import { NameService } from 'src/name/name.service';
+import { GamePhase, GameType } from 'src/prisma/enums';
+import { Game, Player } from 'src/prisma/models';
 import { PrismaService } from 'src/prisma.service';
 import { StoryService } from 'src/story/story.service';
 
@@ -59,20 +60,16 @@ export class GameService {
       throw new BadRequestException('Invalid Game Type');
     }
 
-    const game = await this.prisma.game.create({
-      data: {
-        code: this.generateCode(),
-        type: type as GameType,
-      },
+    const game = await this.prisma.orm.Game.create({
+      code: this.generateCode(),
+      type: type as GameType,
     });
 
     return mapToGameDto(game);
   }
 
   async getGameByCode(code: string): Promise<GameDto> {
-    const game = await this.prisma.game.findUnique({
-      where: { code },
-    });
+    const game = await this.prisma.orm.Game.where({ code }).first();
     if (!game) {
       throw new NotFoundException('Game not found');
     }
@@ -80,12 +77,9 @@ export class GameService {
   }
 
   async getGame(uuid: string): Promise<GameDto> {
-    const game = await this.prisma.game.findUnique({
-      where: { uuid },
-      include: {
-        players: { orderBy: { id: 'asc' } },
-      },
-    });
+    const game = await this.prisma.orm.Game.where({ uuid })
+      .include('players', (players) => players.orderBy((p) => p.id.asc()))
+      .first();
     if (!game) {
       throw new NotFoundException('Game not found');
     }
@@ -99,11 +93,8 @@ export class GameService {
     if (!Object.values(GamePhase).includes(phase as GamePhase)) {
       throw new BadRequestException('Invalid Game Phase');
     }
-    const game = await this.prisma.game.update({
-      where: { uuid },
-      data: {
-        phase: phase as GamePhase,
-      },
+    const game = await this.prisma.orm.Game.where({ uuid }).updateFirst({
+      phase: phase as GamePhase,
     });
     if (!game) {
       throw new NotFoundException('Game not found');
@@ -123,12 +114,9 @@ export class GameService {
       throw new BadRequestException('Nickname cannot be empty');
     }
 
-    const game = await this.prisma.game.findUnique({
-      where: { uuid: gameUuid },
-      include: {
-        players: { select: { color: true } },
-      },
-    });
+    const game = await this.prisma.orm.Game.where({ uuid: gameUuid })
+      .include('players', (players) => players.select('color'))
+      .first();
     if (!game) {
       throw new NotFoundException('Game not found');
     } else if (game.phase !== GamePhase.JOIN) {
@@ -138,14 +126,10 @@ export class GameService {
     }
 
     try {
-      const player = await this.prisma.player.create({
-        data: {
-          nickname: nickname.toLowerCase().substring(0, nicknameMaxLength),
-          color: this.pickPlayerColor(game.players.map((p) => p.color)),
-          game: {
-            connect: { id: game.id },
-          },
-        },
+      const player = await this.prisma.orm.Player.create({
+        nickname: nickname.toLowerCase().substring(0, nicknameMaxLength),
+        color: this.pickPlayerColor(game.players.map((p) => p.color)),
+        gameId: game.id,
       });
 
       this.eventEmitter.emit('game.updated', {
@@ -169,13 +153,11 @@ export class GameService {
     }
 
     try {
-      const player = await this.prisma.player.update({
-        where: { uuid },
-        include: { game: true },
-        data: {
+      const player = await this.prisma.orm.Player.where({ uuid })
+        .include('game')
+        .updateFirst({
           nickname: nickname.toLowerCase().substring(0, nicknameMaxLength),
-        },
-      });
+        });
       if (!player) {
         throw new NotFoundException('Player not found');
       }
@@ -196,19 +178,13 @@ export class GameService {
   }
 
   async getPlayer(uuid: string): Promise<PlayerDto> {
-    const player = await this.prisma.player.findUnique({
-      where: { uuid },
-      include: {
-        game: {
-          include: {
-            players: {
-              select: { id: true, uuid: true, nickname: true },
-              orderBy: { id: 'asc' },
-            },
-          },
-        },
-      },
-    });
+    const player = await this.prisma.orm.Player.where({ uuid })
+      .include('game', (game) =>
+        game.include('players', (players) =>
+          players.select('id', 'uuid', 'nickname').orderBy((p) => p.id.asc()),
+        ),
+      )
+      .first();
     if (!player) {
       throw new NotFoundException('Player not found');
     } else if (!player.game) {
@@ -229,17 +205,15 @@ export class GameService {
   }
 
   async leaveGame(playerUuid: string): Promise<PlayerDto> {
-    const player = await this.prisma.player.findUniqueOrThrow({
-      where: { uuid: playerUuid },
-      include: { game: true },
-    });
+    const player = await this.prisma.orm.Player.where({ uuid: playerUuid })
+      .include('game')
+      .first();
 
     if (!player) {
       throw new NotFoundException('Player not found');
     } else if (player.game) {
-      await this.prisma.player.update({
-        where: { id: player.id },
-        data: { gameId: null },
+      await this.prisma.orm.Player.where({ id: player.id }).updateFirst({
+        gameId: null,
       });
 
       this.eventEmitter.emit('game.updated', {

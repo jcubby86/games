@@ -21,8 +21,7 @@
     "format": "npm run format --workspaces --if-present",
     "format:check": "npm run format:check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "prisma:studio": "npm run prisma:studio -w nest",
-    "prisma:generate": "npm run prisma:generate -w nest"
+    "prisma:studio": "npm run prisma:studio -w nest"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -54,8 +53,6 @@
     "esbuild@0.28.2": true,
     "unrs-resolver@1.12.2": true,
     "@parcel/watcher@2.6.0": true,
-    "@swc/core@1.16.1": true,
-    "@prisma/engines@7.10.1": true,
-    "prisma@7.10.1": true
+    "@swc/core@1.16.1": true
   }
 }

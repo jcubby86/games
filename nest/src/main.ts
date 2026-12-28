@@ -1,5 +1,5 @@
 import { LogLevel } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 
 import { AppModule } from './app.module';
 import { PrismaExceptionFilter } from './filters/prisma-exception.filter';
@@ -12,7 +12,8 @@ const levels: LogLevel[] =
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { logger: levels });
 
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  const { httpAdapter } = app.get(HttpAdapterHost);
+  app.useGlobalFilters(new PrismaExceptionFilter(httpAdapter));
   app.enableShutdownHooks();
 
   await app.listen(process.env.PORT ?? 3000);

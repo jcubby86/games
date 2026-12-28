@@ -1,95 +1,83 @@
-import {
-  ExceptionFilter,
-  Catch,
-  ArgumentsHost,
-  HttpStatus,
-  Logger,
-} from '@nestjs/common';
+import { Catch, ArgumentsHost, HttpStatus, Logger } from '@nestjs/common';
+import { BaseExceptionFilter } from '@nestjs/core';
+import { isStructuredError } from '@prisma/orm-postgres/runtime';
 import { Response, Request } from 'express';
 
-import { Prisma } from '../generated/prisma/client';
+/** Postgres SQLSTATE for a unique constraint violation. */
+const UNIQUE_VIOLATION = '23505';
 
-@Catch(
-  Prisma.PrismaClientKnownRequestError,
-  Prisma.PrismaClientValidationError,
-  Prisma.PrismaClientInitializationError,
-  Prisma.PrismaClientRustPanicError,
-  Prisma.PrismaClientUnknownRequestError,
-)
-export class PrismaExceptionFilter implements ExceptionFilter {
+/**
+ * The fields of the driver's `SqlQueryError` that this filter reads. Prisma 8
+ * raises it for any statement the database rejects; it is recognised by its
+ * `kind`, like `SqlQueryError.is` does, rather than by class.
+ */
+interface SqlQueryErrorLike extends Error {
+  kind: 'sql_query';
+  sqlState?: string;
+  constraint?: string;
+}
+
+/** Finds a SQL query error on `err` or anywhere on its `cause` chain. */
+function findSqlQueryError(err: unknown): SqlQueryErrorLike | undefined {
+  for (let e = err, depth = 0; e && depth < 5; depth++) {
+    if (
+      e instanceof Error &&
+      (e as Partial<SqlQueryErrorLike>).kind === 'sql_query'
+    ) {
+      return e as SqlQueryErrorLike;
+    }
+    e = (e as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+export function isPrismaUniqueError(err: unknown): boolean {
+  return findSqlQueryError(err)?.sqlState === UNIQUE_VIOLATION;
+}
+
+function isPrismaError(err: unknown): boolean {
+  return findSqlQueryError(err) !== undefined || isStructuredError(err);
+}
+
+@Catch()
+export class PrismaExceptionFilter extends BaseExceptionFilter {
   private readonly logger = new Logger(PrismaExceptionFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost) {
+    // Anything that is not a database error gets Nest's default handling.
+    if (!isPrismaError(exception)) {
+      return super.catch(exception, host);
+    }
+
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
     const req = ctx.getRequest<Request>();
 
-    // Handle Prisma known request errors
-    if (exception instanceof Prisma.PrismaClientKnownRequestError) {
-      const prismaCode = exception.code;
-      let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
-      let error = 'Internal Server Error';
-      let message = exception.message;
-
-      if (prismaCode === 'P2002') {
-        statusCode = HttpStatus.CONFLICT;
-        error = 'Conflict';
-        message = 'Unique constraint failed';
-      } else if (prismaCode === 'P2025') {
-        statusCode = HttpStatus.NOT_FOUND;
-        error = 'Not Found';
-        message = 'Record not found';
-      }
-
-      this.logger.error(`Prisma Error [${prismaCode}]: ${exception.message}`);
-
-      return res.status(statusCode).json({
-        statusCode,
-        message,
-        error,
-        path: req.url,
-        prismaCode,
-      });
-    }
-
-    if (exception instanceof Prisma.PrismaClientInitializationError) {
-      const prismaCode = exception.errorCode;
-
-      this.logger.error(`Prisma Error [${prismaCode}]: ${exception.message}`);
-
-      return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-        error: 'Internal Server Error',
-        message: exception.message,
-        path: req.url,
-        prismaCode,
-      });
-    }
-
-    if (
-      exception instanceof Prisma.PrismaClientValidationError ||
-      exception instanceof Prisma.PrismaClientRustPanicError ||
-      exception instanceof Prisma.PrismaClientUnknownRequestError
-    ) {
+    const sqlError = findSqlQueryError(exception);
+    if (sqlError?.sqlState === UNIQUE_VIOLATION) {
       this.logger.error(
-        `Prisma Error [${exception.name}]: ${exception.message}`,
+        `Prisma Error [${sqlError.sqlState}]: ${sqlError.message}`,
       );
 
-      return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-        error: 'Internal Server Error',
-        message: exception.message,
+      return res.status(HttpStatus.CONFLICT).json({
+        statusCode: HttpStatus.CONFLICT,
+        message: 'Unique constraint failed',
+        error: 'Conflict',
         path: req.url,
+        sqlState: sqlError.sqlState,
       });
     }
 
-    // Fallback: rethrow so other filters/handlers can manage it
-    throw exception;
-  }
-}
+    const code = sqlError?.sqlState ?? (exception as { code?: string }).code;
+    const message = (exception as Error).message;
+    this.logger.error(`Prisma Error [${code}]: ${message}`);
 
-export function isPrismaUniqueError(err: unknown): boolean {
-  return (
-    err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002'
-  );
+    return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+      statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+      error: 'Internal Server Error',
+      message,
+      path: req.url,
+      code,
+    });
+  }
 }

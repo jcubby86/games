@@ -11,7 +11,7 @@ npm workspaces monorepo with three packages: `shared` (types), `app` (Vite/React
 
 - `npm install` from the repo root (builds `shared` via `postinstall`).
 - A running Postgres instance and `nest/.env` with at least `DATABASE_URL` and `JWT_SECRET` (see [README.md](../../../README.md#environment-variables)).
-- Migrations applied: `npx prisma migrate dev` from `nest/`.
+- Migrations applied: `npx prisma db migrate` from `nest/` (see the `db` skill).
 
 ## Start it
 

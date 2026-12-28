@@ -4,7 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SUGGESTION_PROVIDER } from './suggestion.factory';
 import { SuggestionRepository } from './suggestion.repository';
 import { SuggestionService } from './suggestion.service';
-import { Category } from 'src/generated/prisma/enums';
+import { Category } from 'src/prisma/enums';
 
 describe('SuggestionService', () => {
   let service: SuggestionService;

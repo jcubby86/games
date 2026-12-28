@@ -50,7 +50,7 @@ Each player answers the same six prompts. Stories are then built randomly using 
 **Backend:**
 
 - NestJS with TypeScript
-- Prisma ORM with PostgreSQL
+- Prisma ORM 8 with PostgreSQL
 - Socket.io Gateway for WebSockets
 - OpenAI API for suggestions
 - JWT authentication
@@ -135,7 +135,7 @@ JWT_SECRET=your_secret_key
 1. Run database migrations:
 
 ```bash
-npx prisma migrate dev
+npx prisma db migrate
 ```
 
 1. Start the development server:

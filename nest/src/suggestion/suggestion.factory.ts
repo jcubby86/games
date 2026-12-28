@@ -3,7 +3,7 @@ import { FactoryProvider } from '@nestjs/common';
 
 import { SuggestionCacheService } from './suggestion-cache.service';
 import { SuggestionRepository } from './suggestion.repository';
-import { Category } from 'src/generated/prisma/client';
+import { Category } from 'src/prisma/enums';
 
 export const SUGGESTION_PROVIDER = 'SuggestionProvider';
 

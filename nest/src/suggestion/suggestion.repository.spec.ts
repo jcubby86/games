@@ -1,38 +1,34 @@
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { mockOrm, ModelMock } from '../../test/orm-mock';
 import { SuggestionRepository } from './suggestion.repository';
-import { Category } from 'src/generated/prisma/client';
+import { Category } from 'src/prisma/enums';
 import { PrismaService } from 'src/prisma.service';
 
 describe('SuggestionRepository', () => {
   let repository: SuggestionRepository;
-  let prisma: {
-    suggestion: {
-      findMany: jest.Mock;
-      count: jest.Mock;
-      createMany: jest.Mock;
-      updateMany: jest.Mock;
-      deleteMany: jest.Mock;
-    };
-    $queryRaw: jest.Mock;
-  };
+  let orm: Record<'Suggestion', ModelMock>;
+  let db: { query: jest.Mock; raw: { sql: jest.Mock } };
 
   beforeEach(async () => {
-    prisma = {
-      suggestion: {
-        findMany: jest.fn().mockResolvedValue([]),
-        count: jest.fn().mockResolvedValue(0),
-        createMany: jest.fn().mockResolvedValue({ count: 0 }),
-        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    orm = mockOrm('Suggestion');
+    orm.Suggestion.all.mockResolvedValue([]);
+    orm.Suggestion.aggregate.mockResolvedValue({ total: 0 });
+    orm.Suggestion.createAndCount.mockResolvedValue(0);
+    orm.Suggestion.updateAll.mockResolvedValue([]);
+    orm.Suggestion.deleteAndCount.mockResolvedValue(0);
+    const plan = {};
+    db = {
+      query: jest.fn().mockResolvedValue([]),
+      raw: {
+        sql: jest.fn(() => ({ returnsRow: () => ({ build: () => plan }) })),
       },
-      $queryRaw: jest.fn().mockResolvedValue([]),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SuggestionRepository,
-        { provide: PrismaService, useValue: prisma },
+        { provide: PrismaService, useValue: { orm, db } },
       ],
     }).compile();
 
@@ -49,7 +45,7 @@ describe('SuggestionRepository', () => {
         type: 'HUMAN',
       },
     ];
-    prisma.$queryRaw.mockResolvedValue(rows);
+    orm.Suggestion.all.mockResolvedValue(rows);
 
     const result = await repository.getSuggestions(
       [Category.STATEMENT],
@@ -60,14 +56,26 @@ describe('SuggestionRepository', () => {
     expect(result).toEqual([
       { value: 'a', category: Category.STATEMENT, uuid: 'uuid-a' },
     ]);
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
-    const [strings, ...values] = prisma.$queryRaw.mock.calls[0] as [
-      TemplateStringsArray,
-      ...unknown[],
+    expect(orm.Suggestion.all).toHaveBeenCalledTimes(1);
+    // The first filter keeps the requested categories.
+    const [categoryFilter] = orm.Suggestion.where.mock.calls[0] as [
+      (s: { category: { in: jest.Mock } }) => unknown,
     ];
-    expect(strings.join('')).toContain('ORDER BY POWER(random()');
-    expect(values).toEqual([[Category.STATEMENT], true, 3]);
-    expect(prisma.suggestion.updateMany).not.toHaveBeenCalled();
+    const categoryIn = jest.fn();
+    categoryFilter({ category: { in: categoryIn } });
+    expect(categoryIn).toHaveBeenCalledWith([Category.STATEMENT]);
+    // Ordered by the weighted random key, then limited to the quantity.
+    const [order] = orm.Suggestion.orderBy.mock.calls[0] as [
+      (s: { likes: unknown }, tools: { fns: { raw: jest.Mock } }) => unknown,
+    ];
+    const raw = jest.fn(() => ({
+      returns: () => ({ desc: () => undefined }),
+    }));
+    order({ likes: 'likes' }, { fns: { raw } });
+    const [strings] = raw.mock.calls[0] as unknown as [TemplateStringsArray];
+    expect(strings.join('')).toContain('POWER(random()');
+    expect(orm.Suggestion.limit).toHaveBeenCalledWith(3);
+    expect(orm.Suggestion.updateAll).not.toHaveBeenCalled();
   });
 
   it('marks fresh AI suggestions as used once drawn, without touching liked or human ones', async () => {
@@ -94,67 +102,77 @@ describe('SuggestionRepository', () => {
         type: 'HUMAN',
       },
     ];
-    prisma.$queryRaw.mockResolvedValue(rows);
+    orm.Suggestion.all.mockResolvedValue(rows);
 
     await repository.getSuggestions([Category.STATEMENT], 3);
 
-    expect(prisma.suggestion.updateMany).toHaveBeenCalledWith({
-      where: { uuid: { in: ['uuid-fresh'] } },
-      data: { likes: -1 },
-    });
+    const [uuidFilter] = orm.Suggestion.where.mock.calls.at(-1) as [
+      (s: { uuid: { in: jest.Mock } }) => unknown,
+    ];
+    const uuidIn = jest.fn();
+    uuidFilter({ uuid: { in: uuidIn } });
+    expect(uuidIn).toHaveBeenCalledWith(['uuid-fresh']);
+    expect(orm.Suggestion.updateAll).toHaveBeenCalledWith({ likes: -1 });
   });
 
   it('only draws examples from human suggestions', async () => {
-    prisma.suggestion.findMany.mockResolvedValue([
-      { value: 'a' },
-      { value: 'b' },
-    ]);
+    orm.Suggestion.all.mockResolvedValue([{ value: 'a' }, { value: 'b' }]);
 
     await repository.getExamples(Category.STATEMENT, 2);
 
-    expect(prisma.suggestion.findMany).toHaveBeenCalledWith({
-      where: { category: Category.STATEMENT, type: 'HUMAN' },
-      select: { value: true },
+    expect(orm.Suggestion.where).toHaveBeenCalledWith({
+      category: Category.STATEMENT,
+      type: 'HUMAN',
     });
+    expect(orm.Suggestion.select).toHaveBeenCalledWith('value');
   });
 
   it('counts only fresh (unused) AI suggestions for a category', async () => {
-    prisma.suggestion.count.mockResolvedValue(7);
+    orm.Suggestion.aggregate.mockResolvedValue({ total: 7 });
 
     const count = await repository.countAiSuggestions(Category.STATEMENT);
 
     expect(count).toBe(7);
-    expect(prisma.suggestion.count).toHaveBeenCalledWith({
-      where: { category: Category.STATEMENT, type: 'AI', likes: 0 },
+    expect(orm.Suggestion.where).toHaveBeenCalledWith({
+      category: Category.STATEMENT,
+      type: 'AI',
+      likes: 0,
     });
   });
 
   it('creates AI suggestions and skips duplicates', async () => {
     await repository.createAiSuggestions(Category.STATEMENT, ['a', 'b']);
 
-    expect(prisma.suggestion.createMany).toHaveBeenCalledWith({
-      data: [
+    expect(orm.Suggestion.createAndCount).toHaveBeenCalledWith(
+      [
         { category: Category.STATEMENT, value: 'a', type: 'AI' },
         { category: Category.STATEMENT, value: 'b', type: 'AI' },
       ],
-      skipDuplicates: true,
-    });
+      { onConflict: 'skip' },
+    );
   });
 
   it('deletes unliked AI suggestions used before the given cutoff', async () => {
-    prisma.suggestion.deleteMany.mockResolvedValue({ count: 4 });
+    orm.Suggestion.deleteAndCount.mockResolvedValue(4);
     const before = new Date('2026-01-01T00:00:00Z');
 
     const count = await repository.deleteUnlikedUsedAiSuggestions(before);
 
     expect(count).toBe(4);
-    expect(prisma.suggestion.deleteMany).toHaveBeenCalledWith({
-      where: { type: 'AI', likes: -1, updatedAt: { lt: before } },
+    expect(orm.Suggestion.where).toHaveBeenCalledWith({
+      type: 'AI',
+      likes: -1,
     });
+    const [updatedFilter] = orm.Suggestion.where.mock.calls[1] as [
+      (s: { updatedAt: { lt: jest.Mock } }) => unknown,
+    ];
+    const lt = jest.fn();
+    updatedFilter({ updatedAt: { lt } });
+    expect(lt).toHaveBeenCalledWith(before);
   });
 
   it('increments likes for a suggestion by uuid', async () => {
-    prisma.$queryRaw.mockResolvedValue([
+    db.query.mockResolvedValue([
       { value: 'a', category: Category.STATEMENT, uuid: 'uuid-a' },
     ]);
 
@@ -165,7 +183,7 @@ describe('SuggestionRepository', () => {
       category: Category.STATEMENT,
       uuid: 'uuid-a',
     });
-    const [strings, ...values] = prisma.$queryRaw.mock.calls[0] as [
+    const [strings, ...values] = db.raw.sql.mock.calls[0] as [
       TemplateStringsArray,
       ...unknown[],
     ];
@@ -176,7 +194,7 @@ describe('SuggestionRepository', () => {
   });
 
   it('returns undefined when liking an unknown uuid', async () => {
-    prisma.$queryRaw.mockResolvedValue([]);
+    db.query.mockResolvedValue([]);
 
     const result = await repository.incrementLikes('unknown-uuid');
 

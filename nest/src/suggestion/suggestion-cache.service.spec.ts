@@ -4,8 +4,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { SuggestionCacheService } from './suggestion-cache.service';
 import { SuggestionRepository } from './suggestion.repository';
-import { Category } from 'src/generated/prisma/client';
 import { OpenAIService } from 'src/openai/openai.service';
+import { Category } from 'src/prisma/enums';
 
 const TARGET_STOCK = 50;
 const REFILL_BATCH_SIZE = 10;

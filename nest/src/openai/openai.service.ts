@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OpenAI } from 'openai';
 
-import { Category } from 'src/generated/prisma/enums';
+import { Category } from 'src/prisma/enums';
 import { SuggestionRepository } from 'src/suggestion/suggestion.repository';
 
 const EXAMPLE_COUNT = 5;

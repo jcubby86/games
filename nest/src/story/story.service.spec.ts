@@ -2,10 +2,11 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { mockOrm, ModelMock } from '../../test/orm-mock';
 import { hints } from './story.constants';
 import { StoryService } from './story.service';
-import { Game, Player, StoryEntry } from 'src/generated/prisma/client';
-import { GamePhase, GameType } from 'src/generated/prisma/enums';
+import { GamePhase, GameType } from 'src/prisma/enums';
+import { Game, Player, StoryEntry } from 'src/prisma/models';
 import { PrismaService } from 'src/prisma.service';
 
 function makeGame(overrides: Partial<Game> = {}): Game {
@@ -47,27 +48,33 @@ function makeEntry(overrides: Partial<StoryEntry> = {}): StoryEntry {
 
 describe('StoryService', () => {
   let service: StoryService;
-  let prisma: {
-    player: { findUnique: jest.Mock; findMany: jest.Mock };
-    storyEntry: { upsert: jest.Mock; update: jest.Mock; findMany: jest.Mock };
-    game: { update: jest.Mock };
-    $transaction: jest.Mock;
+  let orm: Record<'Player' | 'StoryEntry' | 'Game', ModelMock>;
+  let db: {
+    query: jest.Mock;
+    raw: { sql: jest.Mock };
+    transaction: jest.Mock;
   };
   let eventEmitter: { emit: jest.Mock };
 
   beforeEach(async () => {
-    prisma = {
-      player: { findUnique: jest.fn(), findMany: jest.fn() },
-      storyEntry: { upsert: jest.fn(), update: jest.fn(), findMany: jest.fn() },
-      game: { update: jest.fn() },
-      $transaction: jest.fn().mockResolvedValue(undefined),
+    orm = mockOrm('Player', 'StoryEntry', 'Game');
+    const plan = {};
+    db = {
+      query: jest.fn(),
+      raw: {
+        sql: jest.fn(() => ({ returnsRow: () => ({ build: () => plan }) })),
+      },
+      // The transaction's `tx` reaches the same mocked collections.
+      transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ orm: { public: orm } }),
+      ),
     };
     eventEmitter = { emit: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         StoryService,
-        { provide: PrismaService, useValue: prisma },
+        { provide: PrismaService, useValue: { orm, db } },
         { provide: EventEmitter2, useValue: eventEmitter },
       ],
     }).compile();
@@ -199,14 +206,14 @@ describe('StoryService', () => {
     });
 
     it('throws NotFoundException when the player does not exist', async () => {
-      prisma.player.findUnique.mockResolvedValue(null);
+      orm.Player.first.mockResolvedValue(null);
       await expect(
         service.addStoryEntry('player-uuid', 'value'),
       ).rejects.toThrow(NotFoundException);
     });
 
     it('throws when the game is not a STORY game', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame({ type: GameType.NAME }),
       });
@@ -216,7 +223,7 @@ describe('StoryService', () => {
     });
 
     it('throws when the game is not in the PLAY phase', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame({ phase: GamePhase.JOIN }),
       });
@@ -237,8 +244,8 @@ describe('StoryService', () => {
         uuid: 'other-uuid',
         storyEntries: [],
       } as Partial<Player>);
-      prisma.player.findUnique.mockResolvedValue({ ...ahead, game });
-      prisma.player.findMany.mockResolvedValue([ahead, behind]);
+      orm.Player.first.mockResolvedValue({ ...ahead, game });
+      orm.Player.all.mockResolvedValue([ahead, behind]);
 
       await expect(
         service.addStoryEntry('player-uuid', 'value'),
@@ -248,26 +255,24 @@ describe('StoryService', () => {
     it('upserts the entry and emits story.updated on success', async () => {
       const game = makeGame();
       const player = { ...makePlayer(), game, gameId: game.id };
-      prisma.player.findUnique.mockResolvedValue(player);
-      prisma.player.findMany.mockResolvedValue([
-        { ...player, storyEntries: [] },
-      ]);
+      orm.Player.first.mockResolvedValue(player);
+      orm.Player.all.mockResolvedValue([{ ...player, storyEntries: [] }]);
       const savedEntry = makeEntry({ values: ['a new value'] });
-      prisma.storyEntry.upsert.mockResolvedValue(savedEntry);
+      db.query.mockResolvedValue([{ id: savedEntry.id }]);
+      orm.StoryEntry.first.mockResolvedValue(savedEntry);
 
       const result = await service.addStoryEntry('player-uuid', 'a new value');
 
-      expect(prisma.storyEntry.upsert).toHaveBeenCalledWith({
-        where: {
-          gameId_playerId: { gameId: game.id, playerId: player.id },
-        },
-        update: { values: { push: 'a new value' } },
-        create: {
-          values: ['a new value'],
-          playerId: player.id,
-          gameId: game.id,
-        },
-      });
+      // One INSERT ... ON CONFLICT DO UPDATE: the values it binds are the
+      // created entry's value, its game and player, then the appended value.
+      const [, ...values] = db.raw.sql.mock.calls[0] as [unknown, ...unknown[]];
+      expect(values).toEqual([
+        'a new value',
+        game.id,
+        player.id,
+        'a new value',
+      ]);
+      expect(orm.StoryEntry.first).toHaveBeenCalledWith({ id: savedEntry.id });
       expect(eventEmitter.emit).toHaveBeenCalledWith('story.updated', {
         game,
         action: 'player.entry.submitted',
@@ -276,7 +281,7 @@ describe('StoryService', () => {
       expect(result).toEqual({
         values: savedEntry.values,
         story: undefined,
-        hint: hints[savedEntry.values.length],
+        hint: hints[savedEntry.values!.length],
       });
     });
   });
@@ -295,7 +300,7 @@ describe('StoryService', () => {
         uuid: 'waiting',
         storyEntries: [],
       } as Partial<Player>);
-      prisma.player.findMany.mockResolvedValue([submitted, waiting]);
+      orm.Player.all.mockResolvedValue([submitted, waiting]);
 
       await service.handleStoryUpdatedEvent({
         game,
@@ -307,7 +312,7 @@ describe('StoryService', () => {
         'game.updated',
         expect.objectContaining({ game, action: 'player.entry.submitted' }),
       );
-      expect(prisma.game.update).not.toHaveBeenCalled();
+      expect(orm.Game.updateFirst).not.toHaveBeenCalled();
     });
 
     it('reports progress once everyone submits but the story is not finished', async () => {
@@ -324,7 +329,7 @@ describe('StoryService', () => {
           storyEntries: [makeEntry({ values })],
         } as Partial<Player>),
       ];
-      prisma.player.findMany.mockResolvedValue(players);
+      orm.Player.all.mockResolvedValue(players);
 
       await service.handleStoryUpdatedEvent({
         game,
@@ -332,7 +337,7 @@ describe('StoryService', () => {
         action: 'player.entry.submitted',
       });
 
-      expect(prisma.game.update).not.toHaveBeenCalled();
+      expect(orm.Game.updateFirst).not.toHaveBeenCalled();
       expect(eventEmitter.emit).toHaveBeenCalledWith('game.updated', {
         game,
         action: 'player.entry.submitted',
@@ -348,8 +353,11 @@ describe('StoryService', () => {
         { ...makePlayer({ id: 1, uuid: 'p1' }), storyEntries: [entryA] },
         { ...makePlayer({ id: 2, uuid: 'p2' }), storyEntries: [entryB] },
       ];
-      prisma.player.findMany.mockResolvedValue(players);
-      prisma.game.update.mockResolvedValue({ ...game, phase: GamePhase.READ });
+      orm.Player.all.mockResolvedValue(players);
+      orm.Game.updateFirst.mockResolvedValue({
+        ...game,
+        phase: GamePhase.READ,
+      });
 
       await service.handleStoryUpdatedEvent({
         game,
@@ -359,10 +367,16 @@ describe('StoryService', () => {
 
       expect(entryA.story).toEqual(expect.any(String));
       expect(entryB.story).toEqual(expect.any(String));
-      expect(prisma.$transaction).toHaveBeenCalled();
-      expect(prisma.game.update).toHaveBeenCalledWith({
-        where: { id: game.id },
-        data: { phase: GamePhase.READ },
+      expect(db.transaction).toHaveBeenCalled();
+      expect(orm.StoryEntry.updateFirst).toHaveBeenCalledWith({
+        story: entryA.story,
+      });
+      expect(orm.StoryEntry.updateFirst).toHaveBeenCalledWith({
+        story: entryB.story,
+      });
+      expect(orm.Game.where).toHaveBeenCalledWith({ id: game.id });
+      expect(orm.Game.updateFirst).toHaveBeenCalledWith({
+        phase: GamePhase.READ,
       });
       expect(eventEmitter.emit).toHaveBeenCalledWith('game.updated', {
         game,
@@ -377,9 +391,7 @@ describe('StoryService', () => {
       const game = makeGame({ phase: GamePhase.PLAY });
       const entry = makeEntry({ values: ['a'] });
       const player = makePlayer();
-      prisma.player.findMany.mockResolvedValue([
-        { ...player, storyEntries: [entry] },
-      ]);
+      orm.Player.all.mockResolvedValue([{ ...player, storyEntries: [entry] }]);
 
       const result = await service.getPlayer(player, game);
 
@@ -390,9 +402,7 @@ describe('StoryService', () => {
       const game = makeGame({ phase: GamePhase.READ });
       const entry = makeEntry({ values: ['a'], story: 'The finished tale.' });
       const player = makePlayer();
-      prisma.player.findMany.mockResolvedValue([
-        { ...player, storyEntries: [entry] },
-      ]);
+      orm.Player.all.mockResolvedValue([{ ...player, storyEntries: [entry] }]);
 
       const result = await service.getPlayer(player, game);
 
@@ -405,9 +415,7 @@ describe('StoryService', () => {
     it('omits the entry field outside of PLAY/READ', async () => {
       const game = makeGame({ phase: GamePhase.JOIN });
       const player = makePlayer();
-      prisma.player.findMany.mockResolvedValue([
-        { ...player, storyEntries: [] },
-      ]);
+      orm.Player.all.mockResolvedValue([{ ...player, storyEntries: [] }]);
 
       const result = await service.getPlayer(player, game);
 
@@ -427,13 +435,17 @@ describe('StoryService', () => {
           story: null,
         },
       ];
-      prisma.storyEntry.findMany.mockResolvedValue(entries);
+      orm.StoryEntry.all.mockResolvedValue(entries);
 
       const result = await service.getStoryArchives('game-uuid');
 
-      expect(prisma.storyEntry.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { game: { uuid: 'game-uuid' } } }),
-      );
+      // The filter keeps the entries whose game has this uuid.
+      const [filter] = orm.StoryEntry.where.mock.calls[0] as [
+        (e: { game: { some: jest.Mock } }) => unknown,
+      ];
+      const some = jest.fn();
+      filter({ game: { some } });
+      expect(some).toHaveBeenCalledWith({ uuid: 'game-uuid' });
       expect(result).toEqual([
         { player: { uuid: 'p1', nickname: 'alice' }, story: 'A tale' },
         { player: { uuid: 'p2', nickname: 'bob' }, story: '' },
