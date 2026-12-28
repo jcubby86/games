@@ -1,6 +1,6 @@
 import { GameDto, PlayerDto } from '@games/shared';
 
-import { Game, Player } from 'src/generated/prisma/client';
+import { Game, Player } from 'src/prisma/models';
 
 export function mapToGameDto(game: Game, players?: PlayerDto[]): GameDto {
   return {

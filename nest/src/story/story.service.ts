@@ -11,14 +11,18 @@ import { hints } from './story.constants';
 import { storyEntryMaxLength } from 'src/game/game.constants';
 import { mapToGameDto, mapToPlayerDto } from 'src/game/game.mappers';
 import type { GameUpdatedEvent } from 'src/game/game.service';
-import {
-  Game,
-  GamePhase,
-  GameType,
-  Player,
-  StoryEntry,
-} from 'src/generated/prisma/client';
+import { GamePhase, GameType } from 'src/prisma/enums';
+import { Game, Player, StoryEntry } from 'src/prisma/models';
 import { PrismaService } from 'src/prisma.service';
+
+/**
+ * The answers of a story entry. The `values` column is a Postgres `text[]`
+ * that the schema leaves nullable, so its type allows nulls the app never
+ * writes.
+ */
+function storyValues(entry: Pick<StoryEntry, 'values'>): string[] {
+  return (entry.values ?? []).filter((v): v is string => v !== null);
+}
 
 interface StoryMapEntry {
   player: Player;
@@ -37,10 +41,11 @@ export class StoryService {
   ) {}
 
   static mapToStoryEntryDto(entry?: StoryEntry): StoryEntryDto {
+    const values = entry ? storyValues(entry) : [];
     return {
-      values: entry?.values || [],
+      values,
       story: entry?.story || undefined,
-      hint: hints[entry?.values.length ?? 0],
+      hint: hints[values.length],
     };
   }
 
@@ -52,10 +57,9 @@ export class StoryService {
       throw new BadRequestException('Value cannot be empty');
     }
 
-    const player = await this.prisma.player.findUnique({
-      where: { uuid: playerUuid },
-      include: { game: true },
-    });
+    const player = await this.prisma.orm.Player.where({ uuid: playerUuid })
+      .include('game')
+      .first();
     if (!player) {
       throw new NotFoundException('Player not found');
     } else if (player.game!.type !== GameType.STORY) {
@@ -66,24 +70,7 @@ export class StoryService {
       throw new BadRequestException('Player cannot submit entry at this time');
     }
 
-    const entry = await this.prisma.storyEntry.upsert({
-      where: {
-        gameId_playerId: {
-          gameId: player.gameId!,
-          playerId: player.id,
-        },
-      },
-      update: {
-        values: {
-          push: value.substring(0, storyEntryMaxLength),
-        },
-      },
-      create: {
-        values: [value],
-        playerId: player.id,
-        gameId: player.gameId!,
-      },
-    });
+    const entry = await this.appendStoryValue(player.gameId!, player.id, value);
 
     this.eventEmitter.emit('story.updated', {
       game: player.game!,
@@ -91,27 +78,52 @@ export class StoryService {
       player,
     } satisfies GameUpdatedEvent);
 
+    const values = storyValues(entry);
     return {
-      values: entry.values,
+      values,
       story: entry.story || undefined,
-      hint: hints[entry.values.length],
+      hint: hints[values.length],
     };
+  }
+
+  /**
+   * Appends `value` to the player's story entry, creating the entry on the
+   * first answer, in one statement. The ORM's upsert takes plain values only,
+   * so the append (`array_append`) is written as raw SQL.
+   */
+  private async appendStoryValue(
+    gameId: number,
+    playerId: number,
+    value: string,
+  ): Promise<StoryEntry> {
+    const { db } = this.prisma;
+    const [{ id }] = await db.query(
+      db.raw.sql`
+        INSERT INTO "StoryEntry" ("values", "gameId", "playerId")
+        VALUES (ARRAY[${value}]::text[], ${gameId}, ${playerId})
+        ON CONFLICT ("gameId", "playerId") DO UPDATE
+        SET "values" = array_append(
+          "StoryEntry"."values",
+          ${value.substring(0, storyEntryMaxLength)}::text
+        )
+        RETURNING id
+      `
+        .returnsRow({ id: 'pg/int4@1' })
+        .build(),
+    );
+    return (await this.prisma.orm.StoryEntry.first({ id }))!;
   }
 
   @OnEvent('story.updated')
   async handleStoryUpdatedEvent(event: GameUpdatedEvent) {
-    const players = await this.prisma.player.findMany({
-      where: {
-        game: { id: event.game.id },
-      },
-      include: {
-        storyEntries: {
-          where: { gameId: event.game.id },
-          orderBy: { id: 'asc' },
-        },
-      },
-      orderBy: { id: 'asc' },
-    });
+    const players = await this.prisma.orm.Player.where({
+      gameId: event.game.id,
+    })
+      .include('storyEntries', (entries) =>
+        entries.where({ gameId: event.game.id }).orderBy((e) => e.id.asc()),
+      )
+      .orderBy((p) => p.id.asc())
+      .all();
 
     const playerMap = await this.getPlayerSubmissionMap(event.game);
     const entries = Array.from(playerMap.values());
@@ -127,18 +139,16 @@ export class StoryService {
       const stories = players.map((p) => p.storyEntries[0]);
 
       this.createStories(stories);
-      await this.prisma.$transaction(
-        stories.map((e) =>
-          this.prisma.storyEntry.update({
-            where: { id: e.id },
-            data: { story: e.story },
-          }),
-        ),
-      );
+      await this.prisma.db.transaction(async (tx) => {
+        for (const e of stories) {
+          await tx.orm.public.StoryEntry.where({ id: e.id }).updateFirst({
+            story: e.story,
+          });
+        }
+      });
 
-      await this.prisma.game.update({
-        where: { id: event.game.id },
-        data: { phase: GamePhase.READ },
+      await this.prisma.orm.Game.where({ id: event.game.id }).updateFirst({
+        phase: GamePhase.READ,
       });
 
       this.eventEmitter.emit('game.updated', {
@@ -199,7 +209,7 @@ export class StoryService {
       entry.story = hints
         .map((hint, j) => {
           const author = entries[(i + j + offset) % entries.length];
-          return this.formatPart(hint, author.values[j]);
+          return this.formatPart(hint, storyValues(author)[j]);
         })
         .join('');
     });
@@ -211,22 +221,19 @@ export class StoryService {
   }
 
   private async getPlayerSubmissionMap(game: Game) {
-    const gamePlayers = await this.prisma.player.findMany({
-      where: {
-        gameId: game.id,
-      },
-      include: {
-        storyEntries: { where: { gameId: game.id }, orderBy: { id: 'asc' } },
-      },
-      orderBy: { id: 'asc' },
-    });
+    const gamePlayers = await this.prisma.orm.Player.where({ gameId: game.id })
+      .include('storyEntries', (entries) =>
+        entries.where({ gameId: game.id }).orderBy((e) => e.id.asc()),
+      )
+      .orderBy((p) => p.id.asc())
+      .all();
 
     const playerMap = new Map<string, StoryMapEntry>();
     let minLength = -1;
 
     for (const gp of gamePlayers) {
       const entry = gp.storyEntries[0];
-      const currentLength = entry?.values.length ?? 0;
+      const currentLength = entry ? storyValues(entry).length : 0;
       if (minLength === -1 || currentLength < minLength) {
         minLength = currentLength;
       }
@@ -264,13 +271,13 @@ export class StoryService {
     if (game.phase === GamePhase.PLAY) {
       const playerEntry = playerMap.get(player.uuid)!;
       response.entry = {
-        values: playerEntry.entry?.values ?? [],
+        values: playerEntry.entry ? storyValues(playerEntry.entry) : [],
         hint: hints[playerEntry.length],
       };
     } else if (game.phase === GamePhase.READ) {
       const playerEntry = playerMap.get(player.uuid)!;
       response.entry = {
-        values: playerEntry.entry!.values,
+        values: storyValues(playerEntry.entry!),
         story: playerEntry.entry!.story!,
       };
     }
@@ -279,23 +286,18 @@ export class StoryService {
   }
 
   async getStoryArchives(uuid: string) {
-    const entries = await this.prisma.storyEntry.findMany({
-      where: {
-        game: {
-          uuid,
-        },
-      },
-      include: {
-        player: { select: { uuid: true, nickname: true, color: true } },
-      },
-      orderBy: { id: 'asc' },
-    });
+    const entries = await this.prisma.orm.StoryEntry.where((e) =>
+      e.game.some({ uuid }),
+    )
+      .include('player', (player) => player.select('uuid', 'nickname', 'color'))
+      .orderBy((e) => e.id.asc())
+      .all();
 
     return entries.map((entry) => ({
       player: {
-        uuid: entry.player.uuid,
-        nickname: entry.player.nickname,
-        color: entry.player.color,
+        uuid: entry.player!.uuid,
+        nickname: entry.player!.nickname,
+        color: entry.player!.color,
       },
       story: entry.story ?? '',
     }));

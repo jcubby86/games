@@ -1,4 +1,4 @@
-# Builder stage: install workspace deps, generate Prisma client, build shared + backend
+# Builder stage: install workspace deps, build shared + backend
 # Build context is the monorepo root (see .github/workflows/docker-image.yml)
 FROM node:26-slim AS builder
 WORKDIR /usr/src/repo
@@ -10,7 +10,6 @@ COPY nest/package.json nest/package.json
 RUN npm ci
 COPY nest nest
 WORKDIR /usr/src/repo/nest
-RUN npm run prisma:generate
 RUN npm run build
 WORKDIR /usr/src/repo
 RUN npm prune --omit=dev
@@ -26,6 +25,7 @@ COPY --from=builder /usr/src/repo/shared/package.json ./shared/package.json
 COPY --from=builder /usr/src/repo/nest/package.json ./package.json
 COPY --from=builder /usr/src/repo/nest/dist ./dist
 COPY --from=builder /usr/src/repo/nest/prisma ./prisma
+COPY --from=builder /usr/src/repo/nest/migrations ./migrations
 COPY --from=builder /usr/src/repo/nest/prisma.config.ts ./prisma.config.ts
 COPY nest/docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh

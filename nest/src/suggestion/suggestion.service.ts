@@ -9,7 +9,7 @@ import {
 import { SUGGESTION_PROVIDER } from './suggestion.factory';
 import type { SuggestionProvider } from './suggestion.factory';
 import { SuggestionRepository } from './suggestion.repository';
-import { Category } from 'src/generated/prisma/client';
+import { Category } from 'src/prisma/enums';
 
 @Injectable()
 export class SuggestionService {

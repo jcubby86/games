@@ -2,10 +2,11 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 
+import { mockOrm, ModelMock } from '../../test/orm-mock';
 import { NameService } from './name.service';
 import { isPrismaUniqueError } from 'src/filters/prisma-exception.filter';
-import { Game, NameEntry, Player } from 'src/generated/prisma/client';
-import { GamePhase, GameType } from 'src/generated/prisma/enums';
+import { GamePhase, GameType } from 'src/prisma/enums';
+import { Game, NameEntry, Player } from 'src/prisma/models';
 import { PrismaService } from 'src/prisma.service';
 
 jest.mock('src/filters/prisma-exception.filter');
@@ -52,27 +53,19 @@ function makeEntry(overrides: Partial<NameEntry> = {}): NameEntry {
 
 describe('NameService', () => {
   let service: NameService;
-  let prisma: {
-    player: { findUnique: jest.Mock; findMany: jest.Mock };
-    nameEntry: { upsert: jest.Mock };
-    game: { update: jest.Mock };
-  };
+  let orm: Record<'Player' | 'NameEntry' | 'Game', ModelMock>;
   let eventEmitter: { emit: jest.Mock };
 
   beforeEach(async () => {
     mockIsPrismaUniqueError.mockReturnValue(false);
 
-    prisma = {
-      player: { findUnique: jest.fn(), findMany: jest.fn() },
-      nameEntry: { upsert: jest.fn() },
-      game: { update: jest.fn() },
-    };
+    orm = mockOrm('Player', 'NameEntry', 'Game');
     eventEmitter = { emit: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         NameService,
-        { provide: PrismaService, useValue: prisma },
+        { provide: PrismaService, useValue: { orm } },
         { provide: EventEmitter2, useValue: eventEmitter },
       ],
     }).compile();
@@ -88,14 +81,14 @@ describe('NameService', () => {
     });
 
     it('throws NotFoundException when the player does not exist', async () => {
-      prisma.player.findUnique.mockResolvedValue(null);
+      orm.Player.first.mockResolvedValue(null);
       await expect(
         service.addNameEntry('player-uuid', 'Alice'),
       ).rejects.toThrow(NotFoundException);
     });
 
     it('throws when the game is not a NAME game', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame({ type: GameType.STORY }),
       });
@@ -105,7 +98,7 @@ describe('NameService', () => {
     });
 
     it('throws when the game is not in the PLAY phase', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame({ phase: GamePhase.JOIN }),
       });
@@ -117,16 +110,14 @@ describe('NameService', () => {
     it('upserts the entry and emits name.updated on success', async () => {
       const game = makeGame();
       const player = { ...makePlayer(), game, gameId: game.id };
-      prisma.player.findUnique.mockResolvedValue(player);
+      orm.Player.first.mockResolvedValue(player);
       const savedEntry = makeEntry({ name: 'Alice', normalized: 'alice' });
-      prisma.nameEntry.upsert.mockResolvedValue(savedEntry);
+      orm.NameEntry.upsert.mockResolvedValue(savedEntry);
 
       const result = await service.addNameEntry('player-uuid', 'Alice');
 
-      expect(prisma.nameEntry.upsert).toHaveBeenCalledWith({
-        where: {
-          gameId_playerId: { gameId: game.id, playerId: player.id },
-        },
+      expect(orm.NameEntry.upsert).toHaveBeenCalledWith({
+        conflictOn: ['gameId', 'playerId'],
         update: { name: 'Alice', normalized: 'alice' },
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         create: expect.objectContaining({
@@ -148,11 +139,11 @@ describe('NameService', () => {
     });
 
     it('throws a friendly error when the name is already taken', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame(),
       });
-      prisma.nameEntry.upsert.mockRejectedValue(new Error('unique violation'));
+      orm.NameEntry.upsert.mockRejectedValue(new Error('unique violation'));
       mockIsPrismaUniqueError.mockReturnValue(true);
 
       await expect(
@@ -163,12 +154,12 @@ describe('NameService', () => {
     });
 
     it('rethrows unrecognized errors', async () => {
-      prisma.player.findUnique.mockResolvedValue({
+      orm.Player.first.mockResolvedValue({
         ...makePlayer(),
         game: makeGame(),
       });
       const dbError = new Error('connection lost');
-      prisma.nameEntry.upsert.mockRejectedValue(dbError);
+      orm.NameEntry.upsert.mockRejectedValue(dbError);
       mockIsPrismaUniqueError.mockReturnValue(false);
 
       await expect(service.addNameEntry('player-uuid', 'Alice')).rejects.toBe(
@@ -189,7 +180,7 @@ describe('NameService', () => {
         ...makePlayer({ id: 2, uuid: 'p2' }),
         nameEntries: [],
       };
-      prisma.player.findMany.mockResolvedValue([submitted, waiting]);
+      orm.Player.all.mockResolvedValue([submitted, waiting]);
 
       await service.handleNameUpdatedEvent({
         game,
@@ -197,7 +188,7 @@ describe('NameService', () => {
         action: 'player.entry.submitted',
       });
 
-      expect(prisma.game.update).not.toHaveBeenCalled();
+      expect(orm.Game.updateFirst).not.toHaveBeenCalled();
       expect(eventEmitter.emit).toHaveBeenCalledWith('game.updated', {
         game,
         player: submitted,
@@ -210,8 +201,11 @@ describe('NameService', () => {
         { ...makePlayer({ id: 1, uuid: 'p1' }), nameEntries: [makeEntry()] },
         { ...makePlayer({ id: 2, uuid: 'p2' }), nameEntries: [makeEntry()] },
       ];
-      prisma.player.findMany.mockResolvedValue(players);
-      prisma.game.update.mockResolvedValue({ ...game, phase: GamePhase.READ });
+      orm.Player.all.mockResolvedValue(players);
+      orm.Game.updateFirst.mockResolvedValue({
+        ...game,
+        phase: GamePhase.READ,
+      });
 
       await service.handleNameUpdatedEvent({
         game,
@@ -219,9 +213,9 @@ describe('NameService', () => {
         action: 'player.entry.submitted',
       });
 
-      expect(prisma.game.update).toHaveBeenCalledWith({
-        where: { id: game.id },
-        data: { phase: GamePhase.READ },
+      expect(orm.Game.where).toHaveBeenCalledWith({ id: game.id });
+      expect(orm.Game.updateFirst).toHaveBeenCalledWith({
+        phase: GamePhase.READ,
       });
       expect(eventEmitter.emit).toHaveBeenCalledWith('game.updated', {
         game,
@@ -235,9 +229,7 @@ describe('NameService', () => {
     it('omits entries outside of the READ phase', async () => {
       const game = makeGame({ phase: GamePhase.PLAY });
       const player = makePlayer();
-      prisma.player.findMany.mockResolvedValue([
-        { ...player, nameEntries: [] },
-      ]);
+      orm.Player.all.mockResolvedValue([{ ...player, nameEntries: [] }]);
 
       const result = await service.getPlayer(player, game);
 
@@ -248,7 +240,7 @@ describe('NameService', () => {
       const game = makeGame({ phase: GamePhase.READ });
       const player = makePlayer({ id: 1, uuid: 'p1' });
       const other = makePlayer({ id: 2, uuid: 'p2' });
-      prisma.player.findMany.mockResolvedValue([
+      orm.Player.all.mockResolvedValue([
         { ...player, nameEntries: [makeEntry({ name: 'second', order: 5 })] },
         { ...other, nameEntries: [makeEntry({ name: 'first', order: 1 })] },
       ]);

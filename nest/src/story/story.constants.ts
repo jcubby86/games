@@ -4,7 +4,7 @@ import {
   nameEntryMaxLength,
   storyEntryMaxLength,
 } from 'src/game/game.constants';
-import { Category } from 'src/generated/prisma/enums';
+import { Category } from 'src/prisma/enums';
 
 export const hints: Hint[] = [
   {

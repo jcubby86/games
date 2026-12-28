@@ -2,4 +2,7 @@ node_modules
 dist
 
 app/src/routeTree.gen.ts
-nest/src/generated/prisma
+# Written by `prisma contract emit` and `prisma migration plan`
+nest/src/prisma/contract.json
+nest/src/prisma/contract.d.ts
+nest/migrations

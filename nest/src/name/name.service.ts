@@ -11,13 +11,8 @@ import { isPrismaUniqueError } from 'src/filters/prisma-exception.filter';
 import { nameEntryMaxLength } from 'src/game/game.constants';
 import { mapToGameDto, mapToPlayerDto } from 'src/game/game.mappers';
 import type { GameUpdatedEvent } from 'src/game/game.service';
-import {
-  Game,
-  GamePhase,
-  GameType,
-  NameEntry,
-  Player,
-} from 'src/generated/prisma/client';
+import { GamePhase, GameType } from 'src/prisma/enums';
+import { Game, NameEntry, Player } from 'src/prisma/models';
 import { PrismaService } from 'src/prisma.service';
 
 interface NameMapEntry {
@@ -47,10 +42,9 @@ export class NameService {
       throw new BadRequestException('Name cannot be empty');
     }
 
-    const player = await this.prisma.player.findUnique({
-      where: { uuid: playerUuid },
-      include: { game: true },
-    });
+    const player = await this.prisma.orm.Player.where({ uuid: playerUuid })
+      .include('game')
+      .first();
     if (!player) {
       throw new NotFoundException('Player not found');
     } else if (player.game!.type !== GameType.NAME) {
@@ -61,13 +55,8 @@ export class NameService {
     const normalized = name.trim().toLowerCase();
 
     try {
-      const entry = await this.prisma.nameEntry.upsert({
-        where: {
-          gameId_playerId: {
-            gameId: player.gameId!,
-            playerId: player.id,
-          },
-        },
+      const entry = await this.prisma.orm.NameEntry.upsert({
+        conflictOn: ['gameId', 'playerId'],
         update: {
           name: name.substring(0, nameEntryMaxLength),
           normalized,
@@ -103,18 +92,14 @@ export class NameService {
 
   @OnEvent('name.updated')
   async handleNameUpdatedEvent(event: GameUpdatedEvent) {
-    const players = await this.prisma.player.findMany({
-      where: {
-        gameId: event.game.id,
-      },
-      include: {
-        nameEntries: {
-          where: { gameId: event.game.id },
-          orderBy: { id: 'asc' },
-        },
-      },
-      orderBy: { id: 'asc' },
-    });
+    const players = await this.prisma.orm.Player.where({
+      gameId: event.game.id,
+    })
+      .include('nameEntries', (entries) =>
+        entries.where({ gameId: event.game.id }).orderBy((e) => e.id.asc()),
+      )
+      .orderBy((p) => p.id.asc())
+      .all();
 
     const completed =
       players.filter((player) => player.nameEntries.length === 0).length === 0;
@@ -123,9 +108,8 @@ export class NameService {
       this.logger.debug(
         `All players have submitted names for game ${event.game.uuid}. Transitioning to READ phase.`,
       );
-      await this.prisma.game.update({
-        where: { id: event.game.id },
-        data: { phase: GamePhase.READ },
+      await this.prisma.orm.Game.where({ id: event.game.id }).updateFirst({
+        phase: GamePhase.READ,
       });
 
       this.eventEmitter.emit('game.updated', {
@@ -139,15 +123,12 @@ export class NameService {
   }
 
   private async getPlayerSubmissionMap(game: Game) {
-    const gamePlayers = await this.prisma.player.findMany({
-      where: {
-        gameId: game.id,
-      },
-      include: {
-        nameEntries: { where: { gameId: game.id }, orderBy: { id: 'asc' } },
-      },
-      orderBy: { id: 'asc' },
-    });
+    const gamePlayers = await this.prisma.orm.Player.where({ gameId: game.id })
+      .include('nameEntries', (entries) =>
+        entries.where({ gameId: game.id }).orderBy((e) => e.id.asc()),
+      )
+      .orderBy((p) => p.id.asc())
+      .all();
 
     const playerMap = new Map<string, NameMapEntry>();
 

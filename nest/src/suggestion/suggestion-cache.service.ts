@@ -4,8 +4,8 @@ import { ConfigService } from '@nestjs/config';
 
 import type { SuggestionProvider } from './suggestion.factory';
 import { SuggestionRepository } from './suggestion.repository';
-import { Category } from 'src/generated/prisma/client';
 import { OpenAIService } from 'src/openai/openai.service';
+import { Category } from 'src/prisma/enums';
 
 const TARGET_STOCK = 50;
 
