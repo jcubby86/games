@@ -16,6 +16,7 @@ import { usePlayerQuery } from '../hooks/usePlayerQuery';
 import { postPlayer } from '../utils/apiClient';
 import { useAppContext } from './AppContext';
 
+const MAX_POKE_COUNT = 99;
 const POKE_GROWTH = 0.01;
 const MAX_POKE_SCALE = 2;
 
@@ -88,10 +89,10 @@ export const SocketContextProvider = ({
 
   const handlePoke = useEffectEvent((message: Message<PokeMessageData>) => {
     const from = message.data.from!;
-    const count = (pokeCounts[from.uuid] ?? 0) + 1;
+    const count = Math.min((pokeCounts[from.uuid] ?? 0) + 1, MAX_POKE_COUNT);
     setPokeCounts((prev) => ({
       ...prev,
-      [from.uuid]: (prev[from.uuid] ?? 0) + 1,
+      [from.uuid]: Math.min((prev[from.uuid] ?? 0) + 1, MAX_POKE_COUNT),
     }));
 
     showFloatingMessage({
