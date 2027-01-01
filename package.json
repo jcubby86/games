@@ -44,7 +44,7 @@
     "@nestjs/cli": {
       "minimatch": "^11.0.12"
     },
-    "glob": "^14.0.9",
+    "glob": "^15.0.14",
     "test-exclude": {
       ".": "^8.0.0",
       "minimatch": "^11.0.12"
