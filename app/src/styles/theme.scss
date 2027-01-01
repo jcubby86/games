@@ -24,7 +24,8 @@ $border-color: #23304a;
 $link-color: $primary;
 $link-hover-color: #66f0ff;
 
-$input-bg: #0f1420;
+// Slightly transparent so floating pokes stay visible behind inputs.
+$input-bg: rgba(#0f1420, 0.7);
 $input-color: $body-color;
 $input-border-color: $border-color;
 $input-focus-border-color: rgba($primary, 0.6);
@@ -34,10 +35,11 @@ $input-focus-border-color: rgba($primary, 0.6);
 // in the "off" state, so lighten it instead.
 $form-switch-color: rgba($body-color, 0.45);
 
-$list-group-bg: transparent;
+// Same translucent fill as inputs, so pokes are dimmed equally behind both.
+$list-group-bg: $input-bg;
 $list-group-color: $body-color;
 $list-group-border-color: $border-color;
-$list-group-hover-bg: rgba($primary, 0.08);
+$list-group-hover-bg: rgba(mix($primary, #0f1420, 8%), 0.7);
 $list-group-active-bg: rgba($primary, 0.18);
 $list-group-active-border-color: $primary;
 

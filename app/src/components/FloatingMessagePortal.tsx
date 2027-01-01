@@ -27,9 +27,15 @@ function calculateSway(maxSway: number) {
   return Math.random() * (maxSway * 2) - maxSway;
 }
 
+// Far enough to clear the top of the screen from the off-screen start, with
+// some randomness so messages rise at slightly different speeds.
+function calculateRise() {
+  return -(window.innerHeight + 50 + Math.random() * 150);
+}
+
 function FloatingMessage({
   duration = 5,
-  sway = 80,
+  sway = 150,
   nickname,
   color,
   onFinish,
@@ -37,7 +43,7 @@ function FloatingMessage({
   const ref = useRef<HTMLSpanElement | null>(null);
   const [visible, setVisible] = useState(true);
   const vxRef = useRef(calculateSway(sway));
-  const vyRef = useRef(calculateSway(sway) - window.innerHeight / 2.5);
+  const vyRef = useRef(calculateRise());
 
   useEffect(() => {
     const el = ref.current;
