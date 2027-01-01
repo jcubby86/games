@@ -24,10 +24,12 @@ import { ToastPortal } from './components/ToastPortal';
 import { routeTree } from './routeTree.gen';
 // Fonts are self-hosted so visitors' browsers never contact Google Fonts.
 import '@fontsource/audiowide/400.css';
+/* eslint-disable import-x/no-duplicates -- each weight is a separate stylesheet, but they share one type declaration, so --fix would delete all but the first */
 import '@fontsource/chakra-petch/400.css';
 import '@fontsource/chakra-petch/500.css';
 import '@fontsource/chakra-petch/600.css';
 import '@fontsource/chakra-petch/700.css';
+/* eslint-enable import-x/no-duplicates */
 import './styles/app.scss';
 
 function RedirectHome() {
