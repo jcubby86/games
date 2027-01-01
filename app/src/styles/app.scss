@@ -77,7 +77,7 @@ textarea.form-control {
 .toggle-row {
   border: var(--bs-border-width) solid var(--bs-border-color);
   border-radius: var(--bs-border-radius);
-  background-color: var(--bs-body-bg);
+  background-color: rgba(var(--bs-body-bg-rgb), 0.7);
 }
 
 .ai-toggle-switch .form-check-input {

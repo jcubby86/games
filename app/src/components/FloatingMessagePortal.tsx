@@ -4,10 +4,14 @@ import { createPortal } from 'react-dom';
 
 import Icon from './Icon';
 
+// Size in em of a message at scale 1.
+const BASE_FONT_SIZE = 0.75;
+
 type Message = {
   id: number;
   duration?: number;
   sway?: number;
+  scale?: number;
   nickname: string;
   color?: string;
   onFinish?: () => void;
@@ -27,9 +31,16 @@ function calculateSway(maxSway: number) {
   return Math.random() * (maxSway * 2) - maxSway;
 }
 
+// Far enough to clear the top of the screen from the off-screen start, with
+// some randomness so messages rise at slightly different speeds.
+function calculateRise(scale: number) {
+  return -(window.innerHeight + 50 * scale + Math.random() * 150);
+}
+
 function FloatingMessage({
   duration = 5,
-  sway = 80,
+  sway = 150,
+  scale = 1,
   nickname,
   color,
   onFinish,
@@ -37,7 +48,7 @@ function FloatingMessage({
   const ref = useRef<HTMLSpanElement | null>(null);
   const [visible, setVisible] = useState(true);
   const vxRef = useRef(calculateSway(sway));
-  const vyRef = useRef(calculateSway(sway) - window.innerHeight / 2.5);
+  const vyRef = useRef(calculateRise(scale));
 
   useEffect(() => {
     const el = ref.current;
@@ -66,7 +77,10 @@ function FloatingMessage({
           'float-up-fade__inner no-select border px-1 rounded-pill text-white',
           color ? '' : 'bg-danger-subtle border-danger-subtle',
         )}
-        style={color ? { backgroundColor: color, borderColor: color } : {}}
+        style={{
+          fontSize: `${BASE_FONT_SIZE * scale}em`,
+          ...(color && { backgroundColor: color, borderColor: color }),
+        }}
       >
         {nickname} <Icon icon="hand-index-thumb" />
       </span>
@@ -97,12 +111,17 @@ export function FloatingMessagePortal() {
         <div
           key={m.id}
           className="float-item"
-          style={{ '--float-start': '40px' } as unknown as React.CSSProperties}
+          style={
+            {
+              '--float-start': `${40 * (m.scale ?? 1)}px`,
+            } as React.CSSProperties
+          }
         >
           <FloatingMessage
             onFinish={() => remove(m.id)}
             duration={m.duration}
             sway={m.sway}
+            scale={m.scale}
             nickname={m.nickname}
             color={m.color}
           />
