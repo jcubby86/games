@@ -1,5 +1,5 @@
-import { Message, PlayerDto, PokeMessageData } from '@games/shared';
-import { CSSProperties, useEffect, useEffectEvent, useState } from 'react';
+import { PlayerDto } from '@games/shared';
+import { CSSProperties } from 'react';
 import { Container, ListGroup } from 'react-bootstrap';
 
 import { useAppContext } from '../contexts/AppContext';
@@ -12,42 +12,7 @@ interface PlayerListProps {
 
 const PlayerList = ({ players, showText }: PlayerListProps) => {
   const { context } = useAppContext();
-  const socket = useSocketContext();
-  const [pokeCounts, setPokeCounts] = useState<{ [key: string]: number }>({});
-
-  function setPokeCount(uuid: string, fun: (count: number) => number) {
-    setPokeCounts((prev) => ({
-      ...prev,
-      [uuid]: fun(prev[uuid] ?? 0),
-    }));
-  }
-
-  function sendPoke(p: PlayerDto) {
-    if (p.uuid === context.player?.uuid) {
-      return;
-    }
-    socket.emit('poke', {
-      data: { to: p } satisfies PokeMessageData,
-    });
-
-    setPokeCount(p.uuid, (count) => Math.max(count - 1, 0));
-  }
-
-  const receivePoke = useEffectEvent((message: Message<PokeMessageData>) => {
-    const p = message.data.from;
-    if (!p) {
-      return;
-    }
-
-    setPokeCount(p.uuid, (count) => Math.min(count + 1, 99));
-  });
-
-  useEffect(() => {
-    socket.on('poke', receivePoke);
-    return () => {
-      socket.off('poke', receivePoke);
-    };
-  }, [socket]);
+  const { pokeCounts, sendPoke } = useSocketContext();
 
   if (!players || players.length === 0) {
     return <></>;
@@ -70,7 +35,9 @@ const PlayerList = ({ players, showText }: PlayerListProps) => {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                sendPoke(p);
+                if (!isCurrentPlayer) {
+                  sendPoke(p);
+                }
               }}
             >
               {p.nickname}

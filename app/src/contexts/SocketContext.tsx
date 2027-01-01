@@ -1,4 +1,4 @@
-import { GameDto, Message, PokeMessageData } from '@games/shared';
+import { GameDto, Message, PlayerDto, PokeMessageData } from '@games/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -16,11 +16,17 @@ import { usePlayerQuery } from '../hooks/usePlayerQuery';
 import { postPlayer } from '../utils/apiClient';
 import { useAppContext } from './AppContext';
 
+const POKE_GROWTH = 0.01;
+const MAX_POKE_SCALE = 2;
+
 interface SocketContextType {
   emit: (event: string, message: Message<any>) => void;
   on: (event: string, callback: (message: Message<any>) => void) => void;
   off: (event: string, callback: (message: Message<any>) => void) => void;
   connected: boolean;
+  /** Unreturned pokes by player uuid: up when they poke you, down when you poke back. */
+  pokeCounts: Record<string, number>;
+  sendPoke: (player: PlayerDto) => void;
 }
 
 const SocketContext = createContext<SocketContextType | null>(null);
@@ -32,6 +38,7 @@ export const SocketContextProvider = ({
 }) => {
   const { context, dispatchContext } = useAppContext();
   const socketRef = useRef<Socket | null>(null);
+  const [pokeCounts, setPokeCounts] = useState<Record<string, number>>({});
   const [connected, setConnected] = useState<boolean>(false);
   const navigate = useNavigate();
   const { invalidatePlayerQuery } = usePlayerQuery();
@@ -81,9 +88,17 @@ export const SocketContextProvider = ({
 
   const handlePoke = useEffectEvent((message: Message<PokeMessageData>) => {
     const from = message.data.from!;
+    const count = (pokeCounts[from.uuid] ?? 0) + 1;
+    setPokeCounts((prev) => ({
+      ...prev,
+      [from.uuid]: (prev[from.uuid] ?? 0) + 1,
+    }));
+
     showFloatingMessage({
       nickname: from.nickname,
       color: from.color,
+      // Grows with each unreturned poke from the same player, up to a limit.
+      scale: Math.min(1 + (count - 1) * POKE_GROWTH, MAX_POKE_SCALE),
     });
   });
 
@@ -122,6 +137,14 @@ export const SocketContextProvider = ({
     socketRef.current?.off(event, callback);
   };
 
+  const sendPoke: SocketContextType['sendPoke'] = (player) => {
+    emit('poke', { data: { to: player } satisfies PokeMessageData });
+    setPokeCounts((prev) => ({
+      ...prev,
+      [player.uuid]: Math.max((prev[player.uuid] ?? 0) - 1, 0),
+    }));
+  };
+
   return (
     <SocketContext
       value={{
@@ -129,6 +152,8 @@ export const SocketContextProvider = ({
         on,
         off,
         connected,
+        pokeCounts,
+        sendPoke,
       }}
     >
       {children}
